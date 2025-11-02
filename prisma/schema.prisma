@@ -1,0 +1,325 @@
+generator client {
+  provider = "prisma-client-js"
+}
+
+datasource db {
+  provider = "postgresql"
+  url      = env("DATABASE_URL")
+}
+
+// ============= Auth & Teams =============
+
+model User {
+  id        String   @id @default(cuid())
+  email     String   @unique
+  name      String?
+  image     String?
+  password  String?
+  role      UserRole @default(MEMBER)
+  teamId    String
+  team      Team     @relation(fields: [teamId], references: [id], onDelete: Cascade)
+  createdAt DateTime @default(now())
+  updatedAt DateTime @updatedAt
+
+  // Relations
+  messages          Message[]
+  notes             Note[]
+  sessions          Session[]
+  authenticators    Authenticator[]
+  presenceUpdates   PresenceUpdate[]
+
+  @@index([teamId])
+}
+
+enum UserRole {
+  ADMIN
+  EDITOR
+  VIEWER
+}
+
+model Team {
+  id        String   @id @default(cuid())
+  name      String
+  createdAt DateTime @default(now())
+  updatedAt DateTime @updatedAt
+
+  // Relations
+  users     User[]
+  contacts  Contact[]
+  messages  Message[]
+  notes     Note[]
+  automations Automation[]
+
+  @@index([id])
+}
+
+model Session {
+  id        String   @id
+  expiresAt DateTime
+  token     String   @unique
+  createdAt DateTime @default(now())
+  updatedAt DateTime @updatedAt
+
+  userId String
+  user   User   @relation(fields: [userId], references: [id], onDelete: Cascade)
+
+  @@index([userId])
+}
+
+model Authenticator {
+  credentialID         Bytes   @unique
+  userId               String
+  user                 User    @relation(fields: [userId], references: [id], onDelete: Cascade)
+  providerAccountId    String
+  credentialPublicKey  Bytes
+  counter              Int
+  credentialDeviceType String
+  credentialBackedUp   Boolean
+  transports           String?
+
+  @@id([userId, credentialID])
+}
+
+// ============= Contacts =============
+
+model Contact {
+  id        String   @id @default(cuid())
+  firstName String?
+  lastName  String?
+  email     String?
+  phone     String?
+  teamId    String
+  team      Team     @relation(fields: [teamId], references: [id], onDelete: Cascade)
+  
+  // Social handles
+  twitterHandle String?
+  facebookId    String?
+  whatsappPhone String?
+  
+  // Metadata
+  avatarUrl String?
+  status    ContactStatus @default(ACTIVE)
+  createdAt DateTime @default(now())
+  updatedAt DateTime @updatedAt
+
+  // Relations
+  messages  Message[]
+  threads   Thread[]
+  notes     Note[]
+
+  @@unique([teamId, phone])
+  @@unique([teamId, email])
+  @@index([teamId])
+}
+
+enum ContactStatus {
+  ACTIVE
+  ARCHIVED
+  DELETED
+}
+
+// ============= Messaging =============
+
+model Thread {
+  id        String   @id @default(cuid())
+  contactId String
+  contact   Contact  @relation(fields: [contactId], references: [id], onDelete: Cascade)
+  teamId    String
+  team      Team     @relation(fields: [teamId], references: [id], onDelete: Cascade)
+  
+  // Thread metadata
+  status    ThreadStatus @default(OPEN)
+  channels  String[] // ['sms', 'whatsapp', 'email', 'twitter']
+  assignedTo String? // userId or null
+  subject   String?
+  
+  lastMessageAt DateTime?
+  unreadCount   Int @default(0)
+  createdAt DateTime @default(now())
+  updatedAt DateTime @updatedAt
+
+  // Relations
+  messages Message[]
+
+  @@unique([contactId, teamId])
+  @@index([teamId])
+  @@index([status])
+}
+
+model Message {
+  id        String   @id @default(cuid())
+  threadId  String
+  thread    Thread   @relation(fields: [threadId], references: [id], onDelete: Cascade)
+  
+  contactId String
+  contact   Contact  @relation(fields: [contactId], references: [id], onDelete: Cascade)
+  
+  teamId    String
+  team      Team     @relation(fields: [teamId], references: [id], onDelete: Cascade)
+  
+  userId    String?
+  user      User?    @relation(fields: [userId], references: [id])
+  
+  // Message content
+  body      String
+  channel   MessageChannel
+  direction MessageDirection // 'inbound' or 'outbound'
+  status    MessageStatus @default(SENT)
+  
+  // Media attachments
+  attachments Attachment[]
+  
+  // External ID (for Twilio, etc.)
+  externalId String?
+  
+  // Metadata
+  readAt    DateTime?
+  deliveredAt DateTime?
+  failureReason String?
+  
+  createdAt DateTime @default(now())
+  updatedAt DateTime @updatedAt
+
+  @@index([threadId])
+  @@index([contactId])
+  @@index([teamId])
+  @@index([channel])
+  @@index([status])
+}
+
+enum MessageChannel {
+  SMS
+  WHATSAPP
+  EMAIL
+  TWITTER
+  FACEBOOK
+  INTERNAL
+}
+
+enum MessageDirection {
+  INBOUND
+  OUTBOUND
+}
+
+enum MessageStatus {
+  PENDING
+  SENT
+  DELIVERED
+  READ
+  FAILED
+}
+
+model Attachment {
+  id        String   @id @default(cuid())
+  messageId String
+  message   Message  @relation(fields: [messageId], references: [id], onDelete: Cascade)
+  
+  url       String
+  type      String // 'image', 'video', 'document', etc.
+  fileName  String?
+  size      Int? // in bytes
+  
+  createdAt DateTime @default(now())
+
+  @@index([messageId])
+}
+
+// ============= Collaboration =============
+
+model Note {
+  id        String   @id @default(cuid())
+  threadId  String?
+  contactId String?
+  
+  content   String
+  isPrivate Boolean @default(false)
+  
+  createdById String
+  createdBy   User   @relation(fields: [createdById], references: [id])
+  
+  teamId    String
+  team      Team   @relation(fields: [teamId], references: [id], onDelete: Cascade)
+  
+  createdAt DateTime @default(now())
+  updatedAt DateTime @updatedAt
+
+  @@index([teamId])
+  @@index([createdById])
+}
+
+model PresenceUpdate {
+  id        String   @id @default(cuid())
+  userId    String
+  user      User     @relation(fields: [userId], references: [id], onDelete: Cascade)
+  
+  action    String // 'viewing_thread', 'editing_note', etc.
+  targetId  String? // threadId, contactId, etc.
+  
+  createdAt DateTime @default(now())
+
+  @@index([userId])
+  @@index([createdAt])
+}
+
+// ============= Automations & Scheduling =============
+
+model Automation {
+  id        String   @id @default(cuid())
+  teamId    String
+  team      Team     @relation(fields: [teamId], references: [id], onDelete: Cascade)
+  
+  name      String
+  trigger   String // 'scheduled', 'keyword', 'new_contact', etc.
+  condition Json? // JSON-based conditions
+  action    String // 'send_message', 'create_note', etc.
+  
+  active    Boolean @default(true)
+  
+  createdAt DateTime @default(now())
+  updatedAt DateTime @updatedAt
+
+  @@index([teamId])
+}
+
+model ScheduledMessage {
+  id        String   @id @default(cuid())
+  threadId  String
+  contactId String
+  teamId    String
+  
+  body      String
+  channel   MessageChannel
+  
+  scheduledFor DateTime
+  status      ScheduleStatus @default(PENDING)
+  
+  createdAt DateTime @default(now())
+  updatedAt DateTime @updatedAt
+
+  @@index([teamId])
+  @@index([scheduledFor])
+}
+
+enum ScheduleStatus {
+  PENDING
+  SENT
+  FAILED
+  CANCELLED
+}
+
+// ============= Analytics =============
+
+model AnalyticsEvent {
+  id        String   @id @default(cuid())
+  teamId    String
+  
+  eventType String // 'message_sent', 'message_delivered', 'thread_opened', etc.
+  channel   String?
+  metadata  Json?
+  
+  createdAt DateTime @default(now())
+
+  @@index([teamId])
+  @@index([eventType])
+  @@index([createdAt])
+}
